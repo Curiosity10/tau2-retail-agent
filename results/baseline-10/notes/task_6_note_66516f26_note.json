@@ -1,0 +1,13 @@
+{
+  "id": "note_66516f26",
+  "note": "Agent behaved correctly: found the user, checked variants, asked for explicit confirmation before the write as policy requires. The user simulator changed its mind (\"only the desk lamp\") and sent ###STOP### in the same turn, so the agent never got a turn to call exchange_delivered_order_items. Failure of the user simulator (local Qwen4, no thinking), not the agent.",
+  "author_email": null,
+  "created_at": "2026-12-19T21:25:03.294119",
+  "simulation_id": "f437bfad-ca9a-4bc9-bfde-f01a2df3d1c1",
+  "task_id": "6",
+  "trial": 0,
+  "source_results_file": "data/simulations/baseline-10/results.json",
+  "simulation_file": "task_6_note_66516f26_simulation.json",
+  "error_source": "user",
+  "error_type": "early_termination"
+}

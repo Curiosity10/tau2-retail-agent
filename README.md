@@ -5,10 +5,10 @@ A customer-support agent for the **retail** domain of [τ²-bench](https://githu
 The project follows a simple eval loop:
 
 1. **Baseline:** measure the stock tau2-bench agent on a fixed task set. ✅
-2. **Error analysis:** read the failed trajectories and categorize the failures (open coding).
+2. **Error analysis:** read the failed trajectories and categorize the failures (open coding). ✅
 3. **Own agent:** build an agent that targets those failure modes and compare it with the baseline on the same tasks.
 
-> Status: work in progress. Only the baseline is done so far.
+> Status: work in progress. Baseline and its error analysis are done; the own agent is next.
 
 ## Results
 
@@ -36,7 +36,25 @@ Notes:
 - These are my own runs on a 10-task subset, not leaderboard submissions. With a single trial, 10 tasks give a rough number: one task = 10 points.
 - A task's reward is 0 or 1. It is 1 when the final database state matches the expected one and the agent told the user everything it had to (`DB × COMMUNICATE`).
 - COMMUNICATE is scored with `--communicate-scorer substring` instead of an LLM judge, so the whole run stays local.
-- The full trajectories are in `results/<run>/results.json`. Open them with `tau2 view --file <path>`.
+- The full trajectories are in `results/<run>/results.json`. Open them with `tau2 view --file results/<run>/results.json` (pass the file: with the run folder the viewer loads 0 simulations).
+
+## Error analysis
+
+Open coding of both failed `baseline-10` tasks (2026-12-19): I read each failed trajectory in `tau2 view`, wrote a free-form note, then labelled the error source. The notes are in [`results/baseline-10/notes/`](results/baseline-10/notes/).
+
+| Task | What happened | Error source |
+|---|---|---|
+| 6 | The agent picked the right lamp variant and, as the policy requires, asked for explicit confirmation before the write. The user simulator changed its mind ("only the desk lamp") and sent `###STOP###` in the same turn, so the agent never got a turn to call `exchange_delivered_order_items`. | user simulator, early termination |
+| 7 | The agent picked the same variant as the reference action and, after the user dropped the water bottle, re-asked for confirmation. The user simulator replied "Yes, confirm" and sent `###STOP###` in the same turn. The write never happened. | user simulator, early termination |
+
+What this means:
+
+- **One failure mode so far, and it is not the agent's.** In both tasks the user simulator ends the conversation in the same message where it gives the final decision or confirmation. The agent followed the policy both times.
+- **The 80% baseline is a noisy number.** Both failures come from the simulator, so whether the agent would have passed these tasks is unknown: it never reached the write.
+- **Next:** before comparing my own agent with the baseline, separate agent failures from user-simulator failures, otherwise the difference between them is mostly noise. Options to try: rerun with a few trials per task, or let the user simulator think (it currently runs with `reasoning_effort: off`).
+
+> [!NOTE]
+> On Windows, saving a note in `tau2 view` fails with a `charmap` codec error. Set `$env:PYTHONUTF8=1` before starting the viewer.
 
 ## Setup
 
@@ -70,7 +88,7 @@ Notes:
 
 - [x] Local model server and a reproducible run script
 - [x] Baseline on 10 retail tasks
-- [ ] Error analysis of the failed tasks
+- [x] Error analysis of the failed tasks
 - [ ] Own agent, run on the same tasks, compared with the baseline
 - [ ] Serve the agent behind an API with logging, latency and cost per request
 
