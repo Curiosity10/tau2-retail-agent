@@ -15,6 +15,10 @@ The project follows a simple eval loop:
 | Run | Agent | Tasks | Task success (pass^1) | DB match | Read actions | Write actions | Wall time |
 |---|---|---|---|---|---|---|---|
 | [baseline-10](results/baseline-10/) (2026-12-18) | stock tau2-bench agent | retail 0-9 | **80%** (8/10) | 8/10 | 61/64 | 8/11 | 10 min |
+| [retail-10-15](results/retail-10-15/) (2026-12-20) | stock tau2-bench agent | retail 10-15 | **100%** (6/6) | 6/6 | 26/26 | 6/6 | 20 min* |
+| [retail-16-23](results/retail-16-23/) (2026-12-20) | stock tau2-bench agent | retail 16-23 | **75%** (6/8) | 6/8 | 49/52 | 10/14 | 27 min* |
+
+\* Slower than `baseline-10` because another process shared the GPU for part of the run; the scores are not affected. The two extra runs were made to find more failures for the error analysis, so I stopped `retail-16-23` after task 23.
 
 Per-task results for `baseline-10`:
 
@@ -40,17 +44,20 @@ Notes:
 
 ## Error analysis
 
-Open coding of both failed `baseline-10` tasks (2026-12-19): I read each failed trajectory in `tau2 view`, wrote a free-form note, then labelled the error source. The notes are in [`results/baseline-10/notes/`](results/baseline-10/notes/).
+Open coding of the four failed tasks in retail 0-23: tasks 6 and 7 from `baseline-10` (2026-12-19), tasks 16 and 17 from `retail-16-23` (2026-12-20). I read each failed trajectory in `tau2 view`, wrote a free-form note, then labelled the error source. The `baseline-10` notes are in [`results/baseline-10/notes/`](results/baseline-10/notes/).
 
 | Task | What happened | Error source |
 |---|---|---|
 | 6 | The agent picked the right lamp variant and, as the policy requires, asked for explicit confirmation before the write. The user simulator changed its mind ("only the desk lamp") and sent `###STOP###` in the same turn, so the agent never got a turn to call `exchange_delivered_order_items`. | user simulator, early termination |
 | 7 | The agent picked the same variant as the reference action and, after the user dropped the water bottle, re-asked for confirmation. The user simulator replied "Yes, confirm" and sent `###STOP###` in the same turn. The write never happened. | user simulator, early termination |
+| 16 | Cancel two pending orders and return one watch. The agent read all three orders, stated the correct total refund ($8,276.23, the NL assertion passed) and asked to confirm all three actions at once. The user simulator replied "Yes, go ahead with all three" and sent `###STOP###` in the same turn: 0 of 3 writes happened. | user simulator, early termination |
+| 17 | Change the delivery address from Suite 640 to Suite 641. The agent showed the new address and asked for "yes". The user simulator replied "Yes, go ahead" and sent `###STOP###` in the same turn, so `modify_pending_order_address` was never called. | user simulator, early termination |
 
 What this means:
 
-- **One failure mode so far, and it is not the agent's.** In both tasks the user simulator ends the conversation in the same message where it gives the final decision or confirmation. The agent followed the policy both times.
-- **The 80% baseline is a noisy number.** Both failures come from the simulator, so whether the agent would have passed these tasks is unknown: it never reached the write.
+- **One failure mode, 4 of 4, and it is not the agent's.** In every failed task the user simulator ends the conversation in the same message where it gives the final decision or confirmation. The agent followed the policy every time: it asked for explicit confirmation before the write, as the retail policy requires.
+- **The pass rate is a noisy number.** Over retail 0-23 the stock agent scores 20/24 (83%), and all 4 failures come from the simulator, so whether the agent would have passed these tasks is unknown: it never reached the write.
+- **Side observation, not a failure:** in task 17 the agent skipped `get_user_details` and two `get_order_details` calls (reads 2/5). It did not affect the reward, which checks only the final database and what the user was told.
 - **Next:** before comparing my own agent with the baseline, separate agent failures from user-simulator failures, otherwise the difference between them is mostly noise. Options to try: rerun with a few trials per task, or let the user simulator think (it currently runs with `reasoning_effort: off`).
 
 > [!NOTE]
