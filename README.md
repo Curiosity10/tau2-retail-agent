@@ -57,6 +57,7 @@ What this means:
 
 - **One failure mode, 4 of 4, and it is not the agent's.** In every failed task the user simulator ends the conversation in the same message where it gives the final decision or confirmation. The agent followed the policy every time: it asked for explicit confirmation before the write, as the retail policy requires.
 - **The pass rate is a noisy number.** Over retail 0-23 the stock agent scores 20/24 (83%), and all 4 failures come from the simulator, so whether the agent would have passed these tasks is unknown: it never reached the write.
+- **Labelling failures:** [`scripts/classify_failures.py`](scripts/classify_failures.py) marks each failed task as "user closed the dialog" or "agent error" (`python scripts/classify_failures.py results/retail-16-23/results.json`). It is a keyword heuristic: it agrees with my labels on the 4 failures above, and it has not been tested on a real agent error yet.
 - **Side observation, not a failure:** in task 17 the agent skipped `get_user_details` and two `get_order_details` calls (reads 2/5). It did not affect the reward, which checks only the final database and what the user was told.
 - **Next:** before comparing my own agent with the baseline, separate agent failures from user-simulator failures, otherwise the difference between them is mostly noise. Options to try: rerun with a few trials per task, or let the user simulator think (it currently runs with `reasoning_effort: off`).
 
