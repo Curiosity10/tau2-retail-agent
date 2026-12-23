@@ -6,9 +6,9 @@ The project follows a simple eval loop:
 
 1. **Baseline:** measure the stock tau2-bench agent on a fixed task set. ✅
 2. **Error analysis:** read the failed trajectories and categorize the failures (open coding). ✅
-3. **Own agent:** build an agent that targets those failure modes and compare it with the baseline on the same tasks.
+3. **Own agent:** build an agent with its own safeguards and compare it with the baseline on the same tasks. 🚧
 
-> Status: work in progress. Baseline and its error analysis are done; the own agent is next.
+> Status: work in progress. The own agent runs end to end on 2 tasks; the 10-task comparison with the baseline is next.
 
 ## Results
 
@@ -17,8 +17,9 @@ The project follows a simple eval loop:
 | [baseline-10](results/baseline-10/) (2026-12-18) | stock tau2-bench agent | retail 0-9 | **80%** (8/10) | 8/10 | 61/64 | 8/11 | 10 min |
 | [retail-10-15](results/retail-10-15/) (2026-12-20) | stock tau2-bench agent | retail 10-15 | **100%** (6/6) | 6/6 | 26/26 | 6/6 | 20 min* |
 | [retail-16-23](results/retail-16-23/) (2026-12-20) | stock tau2-bench agent | retail 16-23 | **75%** (6/8) | 6/8 | 49/52 | 10/14 | 27 min* |
+| [mine-2](results/mine-2/) (2026-12-23) | **own agent** (`my_agent`) | retail 0-1 | 2/2 | 2/2 | 8/8 | 2/2 | 16 min* |
 
-\* Slower than `baseline-10` because another process shared the GPU for part of the run; the scores are not affected. The two extra runs were made to find more failures for the error analysis, so I stopped `retail-16-23` after task 23.
+\* Slower than `baseline-10` because another process shared the GPU for all or part of the run. The two extra baseline runs were made to find more failures for the error analysis, so I stopped `retail-16-23` after task 23.
 
 Per-task results for `baseline-10`:
 
@@ -64,6 +65,24 @@ What this means:
 > [!NOTE]
 > On Windows, saving a note in `tau2 view` fails with a `charmap` codec error. Set `$env:PYTHONUTF8=1` before starting the viewer.
 
+## Own agent: confirmation gate
+
+[`agent/my_agent.py`](agent/my_agent.py) extends the stock agent with one rule enforced in code instead of in the prompt.
+
+The retail policy says that before any change to the database the agent must list the action details and get an explicit "yes". The stock agent only reads this rule. In `my_agent`, a write call (cancel, return, exchange, modify) leaves the agent only if:
+
+1. the agent has already named that order id to the user, and
+2. the user's latest message agrees.
+
+Otherwise the call is not executed, and the model is told to name the order, describe the items and the change, and ask for a yes. After three blocked attempts in a row the agent asks for the confirmation itself.
+
+What is known so far:
+
+- **It runs, but shows no gain yet.** Both `mine-2` dialogs are word-for-word the same as in `baseline-10` (same seed): the model asked for confirmation on its own, so the gate never fired.
+- **It did not get in the way:** replayed over the 25 write calls in the three baseline runs, the gate allows all of them.
+- **Limits:** agreement is detected by keywords, and the gate does not check that the arguments match what the user agreed to.
+- **Next:** the same 10 tasks as the baseline, plus a separate test where the model tries to write without a "yes".
+
 ## Setup
 
 | Part | What I use |
@@ -89,6 +108,12 @@ What this means:
    scripts\tau2-run.cmd 10 baseline-10
    ```
 
+   For the own agent add `--agent my_agent`:
+
+   ```bat
+   scripts\tau2-run.cmd 2 mine-2 --agent my_agent
+   ```
+
 > [!TIP]
 > If generation drops to ~10 tok/s, the model has spilled out of the GPU's memory. Close other GPU apps first: on a 16 GB card even a small embedding server is enough to cause it.
 
@@ -97,7 +122,8 @@ What this means:
 - [x] Local model server and a reproducible run script
 - [x] Baseline on 10 retail tasks
 - [x] Error analysis of the failed tasks
-- [ ] Own agent, run on the same tasks, compared with the baseline
+- [x] Own agent with a confirmation gate, 2 tasks end to end
+- [ ] Own agent on the same 10 tasks, compared with the baseline
 - [ ] Serve the agent behind an API with logging, latency and cost per request
 
 ## License and attribution

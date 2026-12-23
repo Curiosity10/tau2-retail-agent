@@ -10,7 +10,7 @@ set OPENAI_API_KEY=local
 set OPENAI_BASE_URL=http://127.0.0.1:9931/v1
 set PYTHONIOENCODING=utf-8
 cd /d "%TAU2_DIR%"
-.venv\Scripts\tau2.exe run --benchmark none --domain retail --num-tasks %1 ^
+.venv\Scripts\python.exe "%~dp0tau2_cli.py" run --benchmark none --domain retail --num-tasks %1 ^
   --agent-llm openai/qwen4-35b-a3b --agent-llm-args "{\"temperature\":1.0,\"top_p\":0.95,\"reasoning_effort\":\"high\"}" ^
   --user-llm openai/qwen4-35b-a3b --user-llm-args "{\"temperature\":0.7,\"top_p\":0.8,\"reasoning_effort\":\"off\"}" ^
   --communicate-scorer substring --max-concurrency 1 --save-to %2 %3 %4 %5 %6 %7 %8 %9
