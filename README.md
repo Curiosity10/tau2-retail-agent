@@ -72,15 +72,18 @@ What this means:
 The retail policy says that before any change to the database the agent must list the action details and get an explicit "yes". The stock agent only reads this rule. In `my_agent`, a write call (cancel, return, exchange, modify) leaves the agent only if:
 
 1. the agent has already named that order id to the user, and
-2. the user's latest message agrees.
+2. the agent's last message shows this exact action, and the user's reply agrees to it without changing anything.
+
+A reply that is nothing but a clear yes ("Yes, go ahead") to such a question passes at once. Anything else goes to a judge: a short separate call to the same model. If the judge says no, is unsure or fails, the agent asks again, because one extra question is cheaper than an unwanted cancellation.
 
 Otherwise the call is not executed, and the model is told to name the order, describe the items and the change, and ask for a yes. After three blocked attempts in a row the agent asks for the confirmation itself.
 
 What is known so far:
 
 - **It runs, but shows no gain yet.** Both `mine-2` dialogs are word-for-word the same as in `baseline-10` (same seed): the model asked for confirmation on its own, so the gate never fired.
-- **It did not get in the way:** replayed over the 25 write calls in the three baseline runs, the gate allows all of them.
-- **Limits:** agreement is detected by keywords, and the gate does not check that the arguments match what the user agreed to.
+- **A hole found and closed (2026-12-26):** the first version looked for agreement by keywords, so "Is that the correct price?" and "I do not want to proceed" passed as a yes. Now they are blocked.
+- **Checked with [`tests/check_gate.py`](tests/check_gate.py), 40/40 as expected:** 15 hand-written replies and the 25 write calls from the three baseline runs. 22 of the 25 pass. 3 (tasks 8 and 14) are now blocked on purpose: the user named the action, but the agent never showed the final version for approval.
+- **Limits:** the judge prompt was adjusted on these same cases, so 40/40 is not an estimate for new dialogs. The judge is a model and can be wrong. It adds about 8-15 s per change on my PC with the GPU shared. The new gate has not been run in a full benchmark yet, and `mine-2` was made with the first version.
 - **Next:** the same 10 tasks as the baseline, plus a separate test where the model tries to write without a "yes".
 
 ## Setup
