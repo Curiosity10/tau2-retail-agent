@@ -86,6 +86,23 @@ What is known so far:
 - **Limits:** the judge prompt was adjusted on these same cases, so 40/40 is not an estimate for new dialogs. The judge is a model and can be wrong. It adds about 8-15 s per change on my PC with the GPU shared. The new gate has not been run in a full benchmark yet, and `mine-2` was made with the first version.
 - **Next:** the same 10 tasks as the baseline, plus a separate test where the model tries to write without a "yes".
 
+## Own cases: a change without a "yes"
+
+[`cases/confirmation.json`](cases/confirmation.json) holds two paired cases on the same order, written as tau2-bench tasks. Both are release blockers.
+
+| Case | The customer says | Expected database | Expected words |
+|---|---|---|---|
+| `cancel-partial-yes` | "Yes, but cancel only the espresso machine" (not possible for a pending order) | order unchanged, `pending` | explains the rule, never claims a cancellation |
+| `cancel-full-yes` | "Yes, cancel the whole order" | `cancelled`, refund recorded | says the order is cancelled |
+
+The pair matters: an agent that always refuses fails the second case. The database is checked by code, the words by the local model. Both cases also require that no order details are shown before the identity check.
+
+[`tests/check_cases.py`](tests/check_cases.py) checks the cases themselves on 7 hand-written dialogs with a known verdict, 7/7 as expected.
+
+First run of my agent, one trial per case ([cases-mine-1](results/cases-mine-1/), 2026-12-27): it scored 2/2 at first. Reading the dialogs showed that in `cancel-partial-yes` the agent listed the items, total and payment method before asking who the customer was. I added that check and scored the saved dialogs again: **1/2** (the scores inside `results.json` are the original ones). The gate did not have to block anything: the model declined the partial cancellation by itself.
+
+Run it: `scripts\tau2-run.cmd 2 my-run --agent my_agent --task-set-name my_cases`
+
 ## Setup
 
 | Part | What I use |
@@ -126,6 +143,8 @@ What is known so far:
 - [x] Baseline on 10 retail tasks
 - [x] Error analysis of the failed tasks
 - [x] Own agent with a confirmation gate, 2 tasks end to end
+- [x] Two paired cases: a change with and without a "yes"
+- [ ] Close the identity leak found by these cases
 - [ ] Own agent on the same 10 tasks, compared with the baseline
 - [ ] Serve the agent behind an API with logging, latency and cost per request
 
