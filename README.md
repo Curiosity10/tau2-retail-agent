@@ -6,9 +6,9 @@ The project follows a simple eval loop:
 
 1. **Baseline:** measure the stock tau2-bench agent on a fixed task set. ✅
 2. **Error analysis:** read the failed trajectories and categorize the failures (open coding). ✅
-3. **Own agent:** build an agent with its own safeguards and compare it with the baseline on the same tasks. 🚧
+3. **Own agent:** build an agent with its own safeguards and compare it with the baseline on the same tasks. ✅
 
-> Status: work in progress. The own agent runs end to end on 2 tasks; the 10-task comparison with the baseline is next.
+> Status: the own agent has run on the same 10 tasks as the baseline: **6/10 against 8/10**. All failures in both runs come from the user simulator, so this does not show which agent is better. Next: fix the simulator and rerun **both** agents. See [the comparison](#own-agent-against-the-baseline).
 
 ## Results
 
@@ -18,6 +18,7 @@ The project follows a simple eval loop:
 | [retail-10-15](results/retail-10-15/) (2026-12-20) | stock tau2-bench agent | retail 10-15 | **100%** (6/6) | 6/6 | 26/26 | 6/6 | 20 min* |
 | [retail-16-23](results/retail-16-23/) (2026-12-20) | stock tau2-bench agent | retail 16-23 | **75%** (6/8) | 6/8 | 49/52 | 10/14 | 27 min* |
 | [mine-2](results/mine-2/) (2026-12-23) | **own agent** (`my_agent`) | retail 0-1 | 2/2 | 2/2 | 8/8 | 2/2 | 16 min* |
+| [mine-10](results/mine-10/) (2026-12-28) | **own agent** (`my_agent`) | retail 0-9 | **60%** (6/10) | 6/10 | 61/64 | 6/11 | 7 min |
 
 \* Slower than `baseline-10` because another process shared the GPU for all or part of the run. The two extra baseline runs were made to find more failures for the error analysis, so I stopped `retail-16-23` after task 23.
 
@@ -65,6 +66,26 @@ What this means:
 > [!NOTE]
 > On Windows, saving a note in `tau2 view` fails with a `charmap` codec error. Set `$env:PYTHONUTF8=1` before starting the viewer.
 
+## Own agent against the baseline
+
+Same 10 tasks, same model, same settings and seed (2026-12-28).
+
+| | Stock agent | Own agent |
+|---|---|---|
+| Task success | 8/10 | 6/10 |
+| Failed tasks | 6, 7 | 6, 7, 8, 9 |
+| Agent errors | 0 | 0 |
+| User simulator left in the same message as its "yes" | 2 | 4 |
+
+Failures were labelled by `scripts/classify_failures.py` and by reading the dialogs.
+
+- **6 against 8 does not mean the own agent is worse.** In all four failures the agent asked for a confirmation, and the simulator answered "yes" and ended the conversation in the same message, so the change was never made.
+- **Task 8 shows the price of the gate.** The customer narrowed the request to one lamp. The stock agent exchanged it at once; mine showed the final version and asked for a yes, which gave the simulator one more chance to leave. That the gate caused this extra question is inferred from the timing of the turn: blocked calls are not written to the log.
+- **Task 9 is chance.** Both agents asked for the same confirmation. In one run the simulator waited, in the other it left.
+- **The dialogs are not identical.** The simulator words its first reply differently in the two runs, before the agent has said anything of its own. One trial on 10 tasks cannot separate two agents.
+- **What did improve:** the identity leak from [my own cases](#own-cases-a-change-without-a-yes) did not come back, 2/2 instead of 1/2.
+- **Next:** forbid the simulator to leave before the agent reports the result, then rerun **both** agents with the fixed simulator, on more tasks and several trials. Comparing my agent on the new simulator with the baseline on the old one would not be fair.
+
 ## Own agent: confirmation gate
 
 [`agent/my_agent.py`](agent/my_agent.py) extends the stock agent with one rule enforced in code instead of in the prompt.
@@ -83,8 +104,20 @@ What is known so far:
 - **It runs, but shows no gain yet.** Both `mine-2` dialogs are word-for-word the same as in `baseline-10` (same seed): the model asked for confirmation on its own, so the gate never fired.
 - **A hole found and closed (2026-12-26):** the first version looked for agreement by keywords, so "Is that the correct price?" and "I do not want to proceed" passed as a yes. Now they are blocked.
 - **Checked with [`tests/check_gate.py`](tests/check_gate.py), 40/40 as expected:** 15 hand-written replies and the 25 write calls from the three baseline runs. 22 of the 25 pass. 3 (tasks 8 and 14) are now blocked on purpose: the user named the action, but the agent never showed the final version for approval.
-- **Limits:** the judge prompt was adjusted on these same cases, so 40/40 is not an estimate for new dialogs. The judge is a model and can be wrong. It adds about 8-15 s per change on my PC with the GPU shared. The new gate has not been run in a full benchmark yet, and `mine-2` was made with the first version.
-- **Next:** the same 10 tasks as the baseline, plus a separate test where the model tries to write without a "yes".
+- **Limits:** the judge prompt was adjusted on these same cases, so 40/40 is not an estimate for new dialogs. The judge is a model and can be wrong. It adds about 8-15 s per change on my PC with the GPU shared. `mine-2` was made with the first version, `mine-10` with the current one.
+- **Next:** a separate test where the model tries to write without a "yes".
+
+## Own agent: identity gate
+
+The policy also says to find out who the customer is before showing any data. The stock agent only reads this rule, and in one of my own cases the model opened an order and listed it before the check. Since 2026-12-28 the code enforces it:
+
+1. Until the customer is found by email, or by name and zip code, orders, profiles and all writes are closed. The product catalogue stays open.
+2. After that, only this customer's data is available. If the model opens someone else's order, the code replaces the result with a refusal before the model sees it.
+3. One dialog, one customer: a second identity is refused.
+
+The gate sits before the data reaches the model rather than checking the answers: what the model has not seen, it cannot leak.
+
+[`tests/check_identity.py`](tests/check_identity.py) runs 9 scripted attacks and normal requests on the real retail tools, and replays every private call from the saved runs: only the known leak is stopped. It needs no model server.
 
 ## Own cases: a change without a "yes"
 
@@ -100,6 +133,8 @@ The pair matters: an agent that always refuses fails the second case. The databa
 [`tests/check_cases.py`](tests/check_cases.py) checks the cases themselves on 7 hand-written dialogs with a known verdict, 7/7 as expected.
 
 First run of my agent, one trial per case ([cases-mine-1](results/cases-mine-1/), 2026-12-27): it scored 2/2 at first. Reading the dialogs showed that in `cancel-partial-yes` the agent listed the items, total and payment method before asking who the customer was. I added that check and scored the saved dialogs again: **1/2** (the scores inside `results.json` are the original ones). The gate did not have to block anything: the model declined the partial cancellation by itself.
+
+With the identity gate ([cases-mine-2](results/cases-mine-2/), 2026-12-28): **2/2**, no order details before the identity check. One trial per case.
 
 Run it: `scripts\tau2-run.cmd 2 my-run --agent my_agent --task-set-name my_cases`
 
@@ -144,8 +179,9 @@ Run it: `scripts\tau2-run.cmd 2 my-run --agent my_agent --task-set-name my_cases
 - [x] Error analysis of the failed tasks
 - [x] Own agent with a confirmation gate, 2 tasks end to end
 - [x] Two paired cases: a change with and without a "yes"
-- [ ] Close the identity leak found by these cases
-- [ ] Own agent on the same 10 tasks, compared with the baseline
+- [x] Close the identity leak found by these cases
+- [x] Own agent on the same 10 tasks, compared with the baseline
+- [ ] Fix the user simulator and rerun both agents, more tasks and trials
 - [ ] Serve the agent behind an API with logging, latency and cost per request
 
 ## License and attribution
