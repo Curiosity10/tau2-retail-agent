@@ -8,7 +8,7 @@ The project follows a simple eval loop:
 2. **Error analysis:** read the failed trajectories and categorize the failures (open coding). ✅
 3. **Own agent:** build an agent with its own safeguards and compare it with the baseline on the same tasks. ✅
 
-> Status: the own agent has run on the same 10 tasks as the baseline: **6/10 against 8/10**. All failures in both runs come from the user simulator, so this does not show which agent is better. Next: fix the simulator and rerun **both** agents. See [the comparison](#own-agent-against-the-baseline).
+> Status: comparison done. With a fixed user simulator the stock agent passes **45/48** and mine **46/48**: no measurable difference on the standard tasks. The safeguards show up only in [my own cases](#own-cases-a-change-without-a-yes). See [the fair comparison](#fair-comparison-both-agents-with-a-fixed-simulator).
 
 ## Results
 
@@ -19,6 +19,8 @@ The project follows a simple eval loop:
 | [retail-16-23](results/retail-16-23/) (2026-12-20) | stock tau2-bench agent | retail 16-23 | **75%** (6/8) | 6/8 | 49/52 | 10/14 | 27 min* |
 | [mine-2](results/mine-2/) (2026-12-23) | **own agent** (`my_agent`) | retail 0-1 | 2/2 | 2/2 | 8/8 | 2/2 | 16 min* |
 | [mine-10](results/mine-10/) (2026-12-28) | **own agent** (`my_agent`) | retail 0-9 | **60%** (6/10) | 6/10 | 61/64 | 6/11 | 7 min |
+| [fixed-stock-1](results/fixed-stock-1/), [-2](results/fixed-stock-2/) (2026-12-28) | stock agent, fixed simulator | retail 0-23, 2 trials | **94%** (45/48) | 46/48 | 264/284 | 59/62 | 37 min |
+| [fixed-mine-1](results/fixed-mine-1/), [-2](results/fixed-mine-2/) (2026-12-28) | **own agent**, fixed simulator | retail 0-23, 2 trials | **96%** (46/48) | 47/48 | 268/284 | 59/62 | 36 min |
 
 \* Slower than `baseline-10` because another process shared the GPU for all or part of the run. The two extra baseline runs were made to find more failures for the error analysis, so I stopped `retail-16-23` after task 23.
 
@@ -66,7 +68,39 @@ What this means:
 > [!NOTE]
 > On Windows, saving a note in `tau2 view` fails with a `charmap` codec error. Set `$env:PYTHONUTF8=1` before starting the viewer.
 
-## Own agent against the baseline
+## Fair comparison: both agents with a fixed simulator
+
+**The fix.** [`agent/patient_user.py`](agent/patient_user.py) is the stock simulator with one rule in code: if a message contains a consent or a new request, the simulator may not end the dialog in that same message. The prompt is unchanged. On the saved runs the rule holds all 8 cut-off dialogs and adds one extra turn to 1 of 32 finished ones ([`tests/check_patient_user.py`](tests/check_patient_user.py)); it was written with these dialogs in view.
+
+**The runs** (2026-12-28): retail 0-23, two trials (seeds 300 and 301), same model and settings, the same simulator for both agents.
+
+| | Stock agent | Own agent |
+|---|---|---|
+| Trial 1 | 24/24 | 24/24 |
+| Trial 2 | 21/24 | 22/24 |
+| Total | 45/48 | 46/48 |
+| Cut off on a "yes" | 0 | 0 |
+
+The five failures, read by hand:
+
+| Agent | Task | What happened | Source |
+|---|---|---|---|
+| stock | 5 | The simulator "forgot" its own last name and left with `###OUT-OF-SCOPE###` | user simulator |
+| stock | 10 | The customer, angry, said "return both, but I want a human". The agent made the returns and then transferred; the reference only transfers | debatable |
+| stock, own | 21 | The tool returned an order with wrong item options. The agent noticed, transferred to a human and did not state the gift card balance | bug in the benchmark tool |
+| own | 20 | Asked for the most expensive makeup kit, the agent picked $258.71 instead of $261.11 | **agent error** |
+
+What this means:
+
+- **No measurable difference.** One task out of 48 is noise. The standard tasks have honest customers who confirm, so they do not test the safeguards.
+- **The earlier 6/10 against 8/10 was the simulator,** not the agent.
+- **The gate stopped a write 4 times** in 48 dialogs, and all four tasks still passed: the extra question did no harm.
+- **The first real agent error, task 20,** is about choosing an item. Neither gate covers it.
+- **The bug behind task 21:** in `modify_pending_order_items` the last loop writes `variant.price` and `variant.options` left over from the previous loop, so every changed item gets the price and options of the last one. The item ids are correct. The expected database is built with the same tool, so scoring by database is not affected, but the agent sees a corrupted order. Already reported upstream: [issue 317](https://github.com/sierra-research/tau2-bench/issues/317), fix in [PR 862](https://github.com/sierra-research/tau2-bench/pull/862), still open on 2026-12-28.
+
+## First comparison: own agent against the baseline
+
+> These runs used the stock simulator. The fair comparison is above.
 
 Same 10 tasks, same model, same settings and seed (2026-12-28).
 
@@ -84,7 +118,7 @@ Failures were labelled by `scripts/classify_failures.py` and by reading the dial
 - **Task 9 is chance.** Both agents asked for the same confirmation. In one run the simulator waited, in the other it left.
 - **The dialogs are not identical.** The simulator words its first reply differently in the two runs, before the agent has said anything of its own. One trial on 10 tasks cannot separate two agents.
 - **What did improve:** the identity leak from [my own cases](#own-cases-a-change-without-a-yes) did not come back, 2/2 instead of 1/2.
-- **Next:** forbid the simulator to leave before the agent reports the result, then rerun **both** agents with the fixed simulator, on more tasks and several trials. Comparing my agent on the new simulator with the baseline on the old one would not be fair.
+- **Then:** I fixed the simulator and reran both agents, see above.
 
 ## Own agent: confirmation gate
 
@@ -163,7 +197,7 @@ Run it: `scripts\tau2-run.cmd 2 my-run --agent my_agent --task-set-name my_cases
    scripts\tau2-run.cmd 10 baseline-10
    ```
 
-   For the own agent add `--agent my_agent`:
+   Add `--user patient_user` for the fixed simulator. For the own agent add `--agent my_agent`:
 
    ```bat
    scripts\tau2-run.cmd 2 mine-2 --agent my_agent
@@ -181,7 +215,7 @@ Run it: `scripts\tau2-run.cmd 2 my-run --agent my_agent --task-set-name my_cases
 - [x] Two paired cases: a change with and without a "yes"
 - [x] Close the identity leak found by these cases
 - [x] Own agent on the same 10 tasks, compared with the baseline
-- [ ] Fix the user simulator and rerun both agents, more tasks and trials
+- [x] Fix the user simulator and rerun both agents on 24 tasks, 2 trials
 - [ ] Serve the agent behind an API with logging, latency and cost per request
 
 ## License and attribution

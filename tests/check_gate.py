@@ -54,8 +54,8 @@ NOT_SHOWN_YET = {("baseline-10", "8"), ("retail-10-15", "14")}
 
 def saved_writes():
     for path in sorted(ROOT.glob("results/*/results.json")):
-        if path.parent.name.startswith("mine"):
-            continue  # same dialogs as the baseline
+        if path.parent.name.startswith(("mine", "cases", "fixed")):
+            continue  # the check uses only the three first baseline runs
         for sim in json.loads(path.read_text(encoding="utf-8"))["simulations"]:
             history = []
             for m in sim["messages"]:
