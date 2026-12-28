@@ -1,7 +1,8 @@
-"""Retail support agent with a confirmation gate.
+"""Retail support agent with an identity gate and a confirmation gate.
 
-The policy says: list the action details and get an explicit "yes" before any write.
-The stock agent only reads this rule in the prompt. Here the code enforces it.
+The policy says: find out who the customer is before showing any data, serve only that customer,
+and get an explicit "yes" before any write.
+The stock agent only reads these rules in the prompt. Here the code enforces them.
 """
 
 import json
@@ -29,6 +30,11 @@ WRITE_TOOLS = {
     "modify_user_address",
     "return_delivered_order_items",
 }
+
+# Tools that find the customer. The first match is the customer for the whole dialog.
+FIND_TOOLS = {"find_user_id_by_email", "find_user_id_by_name_zip"}
+# Tools that touch personal data. The product catalogue stays open to everyone.
+PRIVATE_TOOLS = WRITE_TOOLS | {"get_order_details", "get_user_details"}
 
 # A clear yes: the whole reply consists of these words and nothing else.
 AGREE = r"yes|yeah|yep|yup|absolutely|go ahead|proceed|do it|i confirm|confirmed|confirm"
@@ -58,6 +64,83 @@ FALLBACK = (
     "Before I change anything, please confirm: should I proceed with the action we discussed? "
     "Reply yes to continue."
 )
+NOT_IDENTIFIED = (
+    "BLOCKED: the customer is not identified yet. Do not open orders or profiles. "
+    "Find the customer by email, or by first name, last name and zip code. "
+    "If you do not have them, ask the customer."
+)
+NOT_YOURS = (
+    "DENIED: this does not belong to the identified customer. Do not reveal anything about it, "
+    "including whose it is. Tell the customer you can only help with their own account and orders."
+)
+NOT_OPENED = "BLOCKED: open this order with get_order_details first."
+ASK_IDENTITY = (
+    "Before I can help with your account or orders, I need to verify your identity. "
+    "Please give me your email address, or your first name, last name and zip code."
+)
+REFUSE = "I'm sorry, I can only help with your own account and orders."
+
+
+def parse(text):
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def who_and_what(messages):
+    """Read the history: the identified customer and the orders known to be theirs."""
+    calls, customer, orders = {}, None, set()
+    for m in messages:
+        if isinstance(m, AssistantMessage):
+            calls.update({c.id: c for c in m.tool_calls or []})
+        if not isinstance(m, ToolMessage) or m.error or m.id not in calls:
+            continue
+        name, data = calls[m.id].name, parse(m.content)
+        if name in FIND_TOOLS and customer is None:
+            customer = (m.content or "").strip().strip('"') or None
+        elif customer and name == "get_order_details" and data.get("user_id") == customer:
+            orders.add(data["order_id"])
+        elif customer and name == "get_user_details" and data.get("user_id") == customer:
+            orders.update(data.get("orders") or [])
+    return customer, orders
+
+
+def identity_problem(tool_call, customer, orders):
+    """Why this call may not leave the agent, or None. Whose order it is, hide_foreign checks on the reply."""
+    if tool_call.name not in PRIVATE_TOOLS:
+        return None
+    if customer is None:
+        return NOT_IDENTIFIED
+    if tool_call.arguments.get("user_id", customer) != customer:
+        return NOT_YOURS
+    if tool_call.name in WRITE_TOOLS and "order_id" in tool_call.arguments:
+        return None if tool_call.arguments["order_id"] in orders else NOT_OPENED
+    return None
+
+
+def hide_foreign(reply, messages):
+    """Replace a tool result about another customer before the model sees it."""
+    if reply.error:
+        return reply
+    customer, _ = who_and_what(messages)
+    call = next(
+        (c for m in messages if isinstance(m, AssistantMessage) for c in m.tool_calls or [] if c.id == reply.id),
+        None,
+    )
+    if call is None or customer is None:
+        return reply
+    if call.name in FIND_TOOLS:
+        owner = (reply.content or "").strip().strip('"')
+    elif call.name in ("get_order_details", "get_user_details"):
+        owner = parse(reply.content).get("user_id")
+    else:
+        return reply
+    if owner == customer:
+        return reply
+    logger.warning(f"Identity gate hid a result of {call.name}")
+    return reply.model_copy(update={"content": NOT_YOURS, "error": True})  # a copy: the log keeps the original
 
 
 def is_clear_yes(text):
@@ -114,11 +197,10 @@ def is_confirmed(tool_call, messages, llm, llm_args):
 
 class MyAgent(LLMAgent):
     def _generate_next_message(self, message, state):
-        # 1. Remember what just came in: a user message or tool results.
-        if isinstance(message, MultiToolMessage):
-            state.messages.extend(message.tool_messages)
-        else:
-            state.messages.append(message)
+        # 1. Remember what just came in: a user message or tool results. Other customers' data is hidden.
+        for m in message.tool_messages if isinstance(message, MultiToolMessage) else [message]:
+            state.messages.append(hide_foreign(m, state.messages) if isinstance(m, ToolMessage) else m)
+        customer, orders = who_and_what(state.messages)
 
         # 2. Ask the model. Blocked attempts live only in `attempts`, not in the real history.
         attempts = []
@@ -131,22 +213,34 @@ class MyAgent(LLMAgent):
                 **self.llm_args,
             )
 
-            # 3. The gate: a write without a confirmation does not leave the agent.
+            # 3. The gates: first who the customer is, then whether they agreed to this change.
             calls = answer.tool_calls or []
-            blocked = [
-                c
-                for c in calls
-                if c.name in WRITE_TOOLS
-                and not is_confirmed(c, state.messages, self.llm, self.llm_args)
-            ]
-            if not blocked:
+            problems = {}
+            for c in calls:
+                problem = identity_problem(c, customer, orders)
+                if not problem and c.name in WRITE_TOOLS:
+                    if not is_confirmed(c, state.messages, self.llm, self.llm_args):
+                        problem = BLOCKED
+                if problem:
+                    problems[c.id] = problem
+            if not problems:
                 return answer
-            logger.warning(f"Gate blocked: {[c.name for c in blocked]}")
+            logger.warning(f"Gate blocked: {[(c.name, problems[c.id][:40]) for c in calls if c.id in problems]}")
             attempts.append(answer)
-            attempts += [ToolMessage(id=c.id, role="tool", content=BLOCKED, error=True) for c in calls]
+            attempts += [
+                ToolMessage(
+                    id=c.id,
+                    role="tool",
+                    content=problems.get(c.id, "Not executed: another call in this message was blocked."),
+                    error=True,
+                )
+                for c in calls
+            ]
 
-        # 4. The model kept insisting: ask the user ourselves.
-        return AssistantMessage(role="assistant", content=FALLBACK)
+        # 4. The model kept insisting: answer the user ourselves.
+        reasons = set(problems.values())
+        text = ASK_IDENTITY if NOT_IDENTIFIED in reasons else REFUSE if NOT_YOURS in reasons else FALLBACK
+        return AssistantMessage(role="assistant", content=text)
 
 
 def create_my_agent(tools, domain_policy, **kwargs):
